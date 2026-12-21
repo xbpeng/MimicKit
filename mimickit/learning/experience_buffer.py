@@ -130,7 +130,7 @@ class ExperienceBuffer():
                 curr_buf[0:remainder] = curr_data[store_n:]  
 
         self._buffer_head = (self._buffer_head + n) % self._buffer_length
-        self._total_samples += n
+        self._total_samples += n * self._batch_size
         return
 
 
