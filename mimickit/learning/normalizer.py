@@ -21,38 +21,44 @@ class Normalizer(torch.nn.Module):
 
         x = x.flatten(start_dim=0, end_dim=len(x.shape) - len(shape) - 1)
 
-        self._new_count += x.shape[0]
-        self._new_sum += torch.sum(x, axis=0)
-        self._new_sum_sq += torch.sum(torch.square(x), axis=0)
+        batch_count = x.shape[0]
+        if (batch_count == 0):
+            return
+
+        # reduce in the input's precision, then promote only the reduced statistics
+        batch_var, batch_mean = torch.var_mean(x, dim=0, correction=0)
+        batch_mean = batch_mean.type(torch.float64)
+        batch_var = batch_var.type(torch.float64)
+
+        self._new_count, self._new_mean, self._new_var = self._merge_stats(
+            self._new_count, self._new_mean, self._new_var,
+            batch_count, batch_mean, batch_var)
         return
 
     def update(self):
-        if (self._mean_sq is None):
-            self._mean_sq = self._calc_mean_sq(self._mean, self._std)
-            
-        self._new_count = mp_util.reduce_sum(self._new_count)
-        mp_util.reduce_inplace_sum(self._new_sum)
-        mp_util.reduce_inplace_sum(self._new_sum_sq)
-        
-        new_count = self._new_count
-        new_mean = self._new_sum / new_count
-        new_mean_sq = self._new_sum_sq / new_count
-        
-        new_total = self._count + new_count
-        w_old = self._count.type(torch.float) / new_total.type(torch.float)
-        w_new = float(new_count) / new_total.type(torch.float)
+        # workers without local samples must still participate in every reduction
+        new_count = mp_util.reduce_sum(self._new_count)
+        if (new_count == 0):
+            return
 
-        self._mean[:] = w_old * self._mean + w_new * new_mean
-        self._mean_sq[:] = w_old * self._mean_sq + w_new * new_mean_sq
+        if (self._running_mean is None):
+            self._sync_running_stats()
+
+        w_local = self._new_count / new_count
+        new_mean = mp_util.reduce_sum(w_local * self._new_mean)
+        new_var = mp_util.reduce_sum(w_local * (self._new_var + torch.square(self._new_mean - new_mean)))
+
+        new_total, self._running_mean, self._running_var = self._merge_stats(
+            self._count.item(), self._running_mean, self._running_var,
+            new_count, new_mean, new_var)
+
         self._count[:] = new_total
-
-        self._std[:] = self._calc_std(self._mean, self._mean_sq)
+        self._mean[:] = self._running_mean
+        self._std[:] = self._calc_std(self._running_var)
         if self.std_clip is not None:
             self._std.data.clamp_(min=self.std_clip)
 
-        self._new_count = 0
-        self._new_sum[:] = 0
-        self._new_sum_sq[:] = 0
+        self._clear_new_stats()
         return
 
     def get_shape(self):
@@ -75,7 +81,7 @@ class Normalizer(torch.nn.Module):
         
         self._mean[:] = mean
         self._std[:] = std
-        self._mean_sq[:] = self._calc_mean_sq(self._mean, self._std)
+        self._sync_running_stats()
         return
 
     def normalize(self, x):
@@ -87,23 +93,50 @@ class Normalizer(torch.nn.Module):
         x = norm_x * self._std + self._mean
         return x.type(self.dtype)
     
-    def _calc_std(self, mean, mean_sq):
-        var = mean_sq - torch.square(mean)
+    def _calc_std(self, var):
         var = torch.clamp_min(var, self._min_var)
         std = torch.sqrt(var)
         std = std.type(self.dtype)
         return std
 
-    def _calc_mean_sq(self, mean, std):
-        mean_sq = torch.square(std) + torch.square(mean)
-        mean_sq = mean_sq.type(self.dtype)
-        return mean_sq
+    def _merge_stats(self, count, mean, var, batch_count, batch_mean, batch_var):
+        # Chan's centered merge of two groups, avoids the cancellation in E[x^2] - E[x]^2
+        new_count = count + batch_count
+        w = batch_count / new_count
+        delta = batch_mean - mean
+
+        new_mean = mean + w * delta
+        new_var = (1.0 - w) * var + w * batch_var + w * (1.0 - w) * torch.square(delta)
+        return new_count, new_mean, new_var
+
+    def _sync_running_stats(self):
+        self._running_mean = self._mean.detach().clone().type(torch.float64)
+        self._running_var = torch.square(self._std.detach().type(torch.float64))
+        return
+
+    def _clear_new_stats(self):
+        self._new_count = 0
+        self._new_mean = torch.zeros_like(self._mean, dtype=torch.float64)
+        self._new_var = torch.zeros_like(self._mean, dtype=torch.float64)
+        return
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        super()._load_from_state_dict(*args, **kwargs)
+
+        # rebuild the running statistics from the loaded parameters on the next update
+        self._running_mean = None
+        self._running_var = None
+        self._clear_new_stats()
+        return
 
     def _build_params(self, shape, device, init_mean, init_std):
         self._count = torch.nn.Parameter(torch.zeros([1], device=device, requires_grad=False, dtype=torch.long), requires_grad=False)
         self._mean = torch.nn.Parameter(torch.zeros(shape, device=device, requires_grad=False, dtype=self.dtype), requires_grad=False)
         self._std = torch.nn.Parameter(torch.ones(shape, device=device, requires_grad=False, dtype=self.dtype), requires_grad=False)
-        self._mean_sq = None
+
+        # FP64 statistics are kept as plain tensors so that they are not added to the state_dict
+        self._running_mean = None
+        self._running_var = None
         
         if init_mean is not None:
             assert init_mean.shape == shape, \
@@ -115,7 +148,5 @@ class Normalizer(torch.nn.Module):
             Logger.print('Normalizer init std shape mismatch, expecting {:d}, but got {:d}'.format(shape, init_std.shape))
             self._std[:] = init_std
         
-        self._new_count = 0
-        self._new_sum = torch.zeros_like(self._mean)
-        self._new_sum_sq = torch.zeros_like(self._mean)
+        self._clear_new_stats()
         return
