@@ -508,10 +508,11 @@ class DeepMimicEnv(char_env.CharEnv):
 
             ref_root_pos = self._ref_root_pos
             ref_root_rot = self._ref_root_rot
-            ref_joint_rot = self._ref_joint_rot
             ref_root_vel = self._ref_root_vel
             ref_root_ang_vel = self._ref_root_ang_vel
             ref_dof_vel = self._ref_dof_vel
+            ref_body_pos = self._ref_body_pos
+            ref_body_rot = self._ref_body_rot
 
             if env_ids is not None:
                 root_pos = root_pos[env_ids]
@@ -525,13 +526,12 @@ class DeepMimicEnv(char_env.CharEnv):
 
                 ref_root_pos = ref_root_pos[env_ids]
                 ref_root_rot = ref_root_rot[env_ids]
-                ref_joint_rot = ref_joint_rot[env_ids]
                 ref_root_vel = ref_root_vel[env_ids]
                 ref_root_ang_vel = ref_root_ang_vel[env_ids]
                 ref_dof_vel = ref_dof_vel[env_ids]
+                ref_body_pos = ref_body_pos[env_ids]
+                ref_body_rot = ref_body_rot[env_ids]
             
-            ref_body_pos, ref_body_rot = self._kin_char_model.forward_kinematics(ref_root_pos, ref_root_rot, ref_joint_rot)
-
             tracking_error = compute_tracking_error(root_pos=root_pos,
                                                     root_rot=root_rot,
                                                     body_rot=body_rot,

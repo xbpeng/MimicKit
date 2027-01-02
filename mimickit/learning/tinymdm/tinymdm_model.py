@@ -97,7 +97,7 @@ class TinyMDMModel(KinematicBaseModel):
             (self.input_channel),
             device=self._device,
             dtype=self._obs_dtype,
-            min_std=self.config["normalizer_std_clip"],
+            min_std=self.config["normalizer_min_std"],
         )
         return
     

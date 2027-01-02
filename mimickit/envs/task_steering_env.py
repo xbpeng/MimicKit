@@ -168,6 +168,9 @@ class TaskSteeringEnv(smp_env.SMPEnv):
         
         if (len(env_ids) > 0):
             self._reset_task(env_ids)
+
+            if (self._visualize):
+                self._update_marker(env_ids)
         return
 
     def _reset_task(self, env_ids):
@@ -177,9 +180,6 @@ class TaskSteeringEnv(smp_env.SMPEnv):
         rand_dt = torch.rand(n, device=self._device)
         rand_dt = (self._tar_change_time_max - self._tar_change_time_min) * rand_dt + self._tar_change_time_min
         self._tar_change_times[env_ids] = self._time_buf[env_ids] + rand_dt
-        
-        if (self._visualize):
-            self._update_marker(env_ids)
         return
 
     def _reset_tar(self, env_ids):

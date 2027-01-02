@@ -68,7 +68,7 @@ class DiffNormalizer(torch.nn.Module):
 
         if init_mean is not None:
             assert init_mean.shape == shape, \
-            Logger.print('Normalizer init mean shape mismatch, expecting {:d}, but got {:d}'.shape(shape, init_mean.shape))
+                "Normalizer init mean shape mismatch, expecting {}, but got {}".format(tuple(shape), tuple(init_mean.shape))
             self._mean_abs[:] = init_mean
 
         self._new_count = 0

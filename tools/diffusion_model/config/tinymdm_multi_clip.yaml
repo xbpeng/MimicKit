@@ -14,7 +14,7 @@ model_ema_decay: 0.995
 model_ema_steps: 10
 model_ema_update_after: 5_000
 
-normalizer_std_clip: 0.2
+normalizer_min_std: 0.2
 
 batch_size: 512
 lr: 0.0002
